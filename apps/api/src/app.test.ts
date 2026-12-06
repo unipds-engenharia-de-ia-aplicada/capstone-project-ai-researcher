@@ -142,7 +142,7 @@ describe('POST /api/mcp (gateway MCP pro Angular)', () => {
     const mcpGraph = {
       invoke: vi.fn().mockResolvedValue({ answerText: 'A receita foi R$ 56,7 bilhões.' }),
     };
-    app = build({ checkDatabase: async () => true, mcpGraph });
+    app = build({ checkDatabase: async () => true, getMcpGraph: () => mcpGraph });
 
     const enderecoBase = await app.listen({ port: 0, host: '127.0.0.1' });
     const transport = new StreamableHTTPClientTransport(new URL(`${enderecoBase}/api/mcp`));

@@ -3,14 +3,15 @@ import { criarBuscarDemo } from './db/retrieve-demo.js';
 import { buscarDocumentosSimilares } from './db/retrieve-similar.js';
 import { inserirDocumentoWeb as inserirDocumentoWebNoBanco } from './db/upsert-web-document.js';
 import { criarEmbeddings } from './embeddings.js';
+import { buildGraph } from './graph.js';
 import type { GraphDeps } from './graph.js';
 import { criarAnswerLlm, criarGradeLlm } from './llm.js';
 import { criarSearchProvider } from './search/index.js';
 import { criarBuscarPagina } from './web-search/fixtures.js';
 
 // Wiring de produção do grafo — usado tanto por apps/api (POST /chat) quanto por
-// packages/mcp-server (tool perguntar). Dois usos reais é o que justifica extrair isso do
-// apps/api pra cá, em vez de cada consumidor repetir a mesma lista de sete dependências.
+// packages/mcp-server (tool perguntar). Dois usos reais é o que justifica ele morar aqui, em
+// vez de cada consumidor repetir a mesma lista de sete dependências.
 export function criarGraphDepsPadrao(): GraphDeps {
   return {
     embeddings: criarEmbeddings(),
@@ -27,4 +28,15 @@ export function criarGraphDepsPadrao(): GraphDeps {
     inserirDocumentoWeb: (linha) => inserirDocumentoWebNoBanco(db, linha),
     answerLlm: criarAnswerLlm(),
   };
+}
+
+let grafoPadrao: ReturnType<typeof buildGraph> | undefined;
+
+// Um grafo por processo, construído só na primeira chamada: criarSearchProvider() e os clients
+// da Vertex AI lançam erro síncrono se faltar variável de ambiente, e isso não pode impedir a
+// API ou o servidor MCP de subir. A instância única também garante um circuit breaker só pra
+// busca web, mesmo com /chat e a tool perguntar rodando no mesmo processo.
+export function obterGraphPadrao(): ReturnType<typeof buildGraph> {
+  grafoPadrao ??= buildGraph(criarGraphDepsPadrao());
+  return grafoPadrao;
 }

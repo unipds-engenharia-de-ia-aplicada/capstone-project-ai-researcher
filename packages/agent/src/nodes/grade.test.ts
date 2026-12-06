@@ -17,28 +17,29 @@ const documentoFake: RetrievedDoc = {
 };
 
 function fakeLlm(result: { sufficient: boolean; missingAspects: string[] }) {
-  return { withStructuredOutput: () => ({ invoke: vi.fn().mockResolvedValue(result) }) };
+  const invoke = vi.fn().mockResolvedValue(result);
+  return { llm: { withStructuredOutput: () => ({ invoke }) }, invoke };
 }
 
 describe('makeGradeNode', () => {
   it('devolve sufficient true quando o LLM classifica o contexto como suficiente', async () => {
-    const node = makeGradeNode(fakeLlm({ sufficient: true, missingAspects: [] }));
+    const { llm } = fakeLlm({ sufficient: true, missingAspects: [] });
 
-    const result = await node({
+    const result = await makeGradeNode(llm)({
       question: 'Qual a receita da Vale no 3T25?',
       documents: [documentoFake],
     });
 
-    expect(result.sufficient).toBe(true);
-    expect(result.missingAspects).toEqual([]);
+    expect(result).toEqual({ sufficient: true, missingAspects: [], iterations: 1 });
   });
 
   it('devolve sufficient false e os aspectos faltantes quando o contexto é insuficiente', async () => {
-    const node = makeGradeNode(
-      fakeLlm({ sufficient: false, missingAspects: ['motivo qualitativo da variação'] }),
-    );
+    const { llm } = fakeLlm({
+      sufficient: false,
+      missingAspects: ['motivo qualitativo da variação'],
+    });
 
-    const result = await node({
+    const result = await makeGradeNode(llm)({
       question: 'Por que a receita da Vale caiu?',
       documents: [documentoFake],
     });
@@ -47,11 +48,15 @@ describe('makeGradeNode', () => {
     expect(result.missingAspects).toEqual(['motivo qualitativo da variação']);
   });
 
-  it('sempre reporta um incremento de 1 iteração — o total é responsabilidade do reducer do estado', async () => {
-    const node = makeGradeNode(fakeLlm({ sufficient: true, missingAspects: [] }));
+  it('envia pergunta e contexto no prompt, e aceita lista de documentos vazia', async () => {
+    const { llm, invoke } = fakeLlm({ sufficient: false, missingAspects: ['dados'] });
 
-    const result = await node({ question: 'x', documents: [] });
+    await makeGradeNode(llm)({ question: 'Receita da Vale?', documents: [documentoFake] });
+    await makeGradeNode(llm)({ question: 'x', documents: [] });
 
-    expect(result.iterations).toBe(1);
+    const [comDocs, semDocs] = invoke.mock.calls.map(([prompt]) => prompt as string);
+    expect(comDocs).toContain('Receita da Vale?');
+    expect(comDocs).toContain('[VALE 3T25]');
+    expect(semDocs).toContain('(nenhum documento encontrado)');
   });
 });

@@ -1,6 +1,6 @@
 {
-  "id": "d458b77e-0cfd-46c8-9255-4b02e51a3919",
-  "prevId": "0663737a-7208-4b51-a5fe-b5ecbaa4dc4e",
+  "id": "623e84d2-62d8-4adf-b8fe-9fa391cd9a81",
+  "prevId": "c7b67cc5-eb52-45fb-9179-3a1e56521815",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -80,12 +80,6 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
-        },
-        "receita_mesmo_trimestre_ano_anterior": {
-          "name": "receita_mesmo_trimestre_ano_anterior",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         },
         "source_url": {
           "name": "source_url",

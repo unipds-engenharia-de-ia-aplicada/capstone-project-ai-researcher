@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -6,9 +7,7 @@ import { sql } from 'drizzle-orm';
 import { db, pool } from '../db/client.js';
 import { documentos } from '../db/schema.js';
 import { criarEmbeddingsReal } from '../embeddings.js';
-import { emLotes } from './lotes.js';
-import { lerDocumentos } from './read-documentos.js';
-import { paraLinha } from './to-row.js';
+import { documentoSchema, type Documento } from './documento.js';
 
 const DOCUMENTOS_DIR = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -17,14 +16,44 @@ const DOCUMENTOS_DIR = path.resolve(
 
 const TAMANHO_LOTE = 10;
 
-export async function semear(dir = DOCUMENTOS_DIR): Promise<number> {
-  const items = lerDocumentos(dir);
-  const embeddings = criarEmbeddingsReal();
+// Só a operação de que o seed precisa — permite passar um fake em teste.
+export interface EmbeddingsEmLote {
+  embedDocuments(textos: string[]): Promise<number[][]>;
+}
+
+// Cada arquivo é um array de documentos (uma empresa, 4 trimestres).
+function lerDocumentos(dir: string): Documento[] {
+  return readdirSync(dir)
+    .filter((arquivo) => arquivo.endsWith('.json'))
+    .flatMap((arquivo) => {
+      const conteudo: unknown = JSON.parse(readFileSync(path.join(dir, arquivo), 'utf-8'));
+      return documentoSchema.array().parse(conteudo);
+    });
+}
+
+function emLotes<T>(itens: T[], tamanho: number): T[][] {
+  const lotes: T[][] = [];
+  for (let i = 0; i < itens.length; i += tamanho) {
+    lotes.push(itens.slice(i, i + tamanho));
+  }
+  return lotes;
+}
+
+export async function semear(
+  embeddings: EmbeddingsEmLote = criarEmbeddingsReal(),
+  dir = DOCUMENTOS_DIR,
+): Promise<number> {
+  const itens = lerDocumentos(dir);
 
   let indexados = 0;
-  for (const lote of emLotes(items, TAMANHO_LOTE)) {
+  for (const lote of emLotes(itens, TAMANHO_LOTE)) {
+    // Uma chamada por lote, não por documento.
     const vetores = await embeddings.embedDocuments(lote.map((documento) => documento.paragraph));
-    const linhas = lote.map((documento, indice) => paraLinha(documento, vetores[indice]));
+    const linhas = lote.map((documento, indice) => ({
+      ...documento,
+      fetchedAt: new Date(documento.fetchedAt),
+      embedding: vetores[indice],
+    }));
 
     await db
       .insert(documentos)
@@ -41,7 +70,6 @@ export async function semear(dir = DOCUMENTOS_DIR): Promise<number> {
           ativoTotal: sql`excluded.ativo_total`,
           patrimonioLiquido: sql`excluded.patrimonio_liquido`,
           caixaOperacional: sql`excluded.caixa_operacional`,
-          receitaMesmoTrimestreAnoAnterior: sql`excluded.receita_mesmo_trimestre_ano_anterior`,
           sourceUrl: sql`excluded.source_url`,
           fetchedAt: sql`excluded.fetched_at`,
           paragraph: sql`excluded.paragraph`,
@@ -50,7 +78,7 @@ export async function semear(dir = DOCUMENTOS_DIR): Promise<number> {
       });
 
     indexados += linhas.length;
-    console.log(`${indexados}/${items.length} documentos indexados.`);
+    console.log(`${indexados}/${itens.length} documentos indexados.`);
   }
 
   return indexados;

@@ -1,132 +1,124 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { CircuitoAbertoError, comResiliencia } from './resilient-search-provider.js';
+import type { OpcoesResiliencia } from './resilient-search-provider.js';
 import type { SearchProvider, SearchResult } from './types.js';
 
-const resultadoOk: SearchResult[] = [{ title: 't', snippet: 's', url: 'https://x.com' }];
+const RESULTADOS: SearchResult[] = [{ title: 't', snippet: 's', url: 'https://x.example.com' }];
 
-function fakeEsperar() {
-  const chamadas: number[] = [];
-  return { esperar: async (ms: number) => void chamadas.push(ms), chamadas };
+// Monta o decorador com relógio e espera falsos: nenhum teste aqui espera tempo de verdade.
+function montar(opcoes: OpcoesResiliencia = {}) {
+  let relogio = 0;
+  const search = vi.fn<SearchProvider['search']>();
+  const esperar = vi.fn<(ms: number) => Promise<void>>(async () => {});
+  const provider = comResiliencia({ search }, { ...opcoes, esperar, agora: () => relogio });
+
+  return {
+    provider,
+    search,
+    esperar,
+    avancar: (ms: number) => {
+      relogio += ms;
+    },
+  };
 }
 
-function fakeRelogio(inicial = 0) {
-  let atual = inicial;
-  return { agora: () => atual, avancar: (ms: number) => (atual += ms) };
-}
+describe('comResiliencia — retry', () => {
+  it('devolve o resultado sem esperar quando a primeira tentativa dá certo', async () => {
+    const { provider, search, esperar } = montar();
+    search.mockResolvedValue(RESULTADOS);
 
-describe('comResiliencia', () => {
-  it('uma falha isolada não propaga — o retry recupera na tentativa seguinte', async () => {
-    const search = vi
-      .fn<SearchProvider['search']>()
-      .mockRejectedValueOnce(new Error('timeout'))
-      .mockResolvedValueOnce(resultadoOk);
-    const { esperar, chamadas } = fakeEsperar();
+    await expect(provider.search('x')).resolves.toEqual(RESULTADOS);
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(esperar).not.toHaveBeenCalled();
+  });
 
-    const provider = comResiliencia({ search }, { esperar });
-    const resultado = await provider.search('x');
+  it('absorve uma falha isolada', async () => {
+    const { provider, search } = montar();
+    search.mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(RESULTADOS);
 
-    expect(resultado).toEqual(resultadoOk);
+    await expect(provider.search('x')).resolves.toEqual(RESULTADOS);
     expect(search).toHaveBeenCalledTimes(2);
-    expect(chamadas).toEqual([200]); // um backoff, antes da segunda tentativa
   });
 
-  it('espera em backoff exponencial entre tentativas', async () => {
-    const search = vi.fn<SearchProvider['search']>().mockRejectedValue(new Error('fora do ar'));
-    const { esperar, chamadas } = fakeEsperar();
-
-    const provider = comResiliencia({ search }, { esperar, maxTentativas: 3 });
-    await expect(provider.search('x')).rejects.toThrow('fora do ar');
-
-    expect(chamadas).toEqual([200, 400]); // dobra a cada tentativa, uma espera a menos que tentativas
-  });
-
-  it('esgota as tentativas e propaga o último erro quando a falha persiste', async () => {
-    const search = vi
-      .fn<SearchProvider['search']>()
+  it('dobra a espera a cada retry e propaga o último erro', async () => {
+    const { provider, search, esperar } = montar({ maxTentativas: 4, backoffBaseMs: 100 });
+    search
       .mockRejectedValueOnce(new Error('erro 1'))
       .mockRejectedValueOnce(new Error('erro 2'))
+      .mockRejectedValueOnce(new Error('erro 3'))
       .mockRejectedValueOnce(new Error('erro final'));
-    const { esperar } = fakeEsperar();
-
-    const provider = comResiliencia({ search }, { esperar, maxTentativas: 3 });
 
     await expect(provider.search('x')).rejects.toThrow('erro final');
-    expect(search).toHaveBeenCalledTimes(3);
+    expect(search).toHaveBeenCalledTimes(4);
+    expect(esperar.mock.calls).toEqual([[100], [200], [400]]);
+  });
+});
+
+describe('comResiliencia — circuit breaker', () => {
+  const opcoes = { maxTentativas: 1, limiarCircuito: 2, tempoResfriamentoMs: 30_000 };
+
+  async function abrirCircuito({ provider, search }: ReturnType<typeof montar>) {
+    search.mockRejectedValue(new Error('fora do ar'));
+    await expect(provider.search('x')).rejects.toThrow('fora do ar');
+    await expect(provider.search('x')).rejects.toThrow('fora do ar');
+  }
+
+  it('abre no limiar de falhas e passa a falhar sem chamar o provider', async () => {
+    const cenario = montar(opcoes);
+    await abrirCircuito(cenario);
+
+    await expect(cenario.provider.search('x')).rejects.toThrow(CircuitoAbertoError);
+    expect(cenario.search).toHaveBeenCalledTimes(2);
   });
 
-  it('abre o circuito após falhas consecutivas suficientes — falha rápido, sem chamar o provider', async () => {
-    const search = vi.fn<SearchProvider['search']>().mockRejectedValue(new Error('fora do ar'));
-    const { esperar } = fakeEsperar();
-    const { agora } = fakeRelogio();
+  it('conta uma falha por chamada, não por tentativa', async () => {
+    const { provider, search } = montar({ maxTentativas: 3, limiarCircuito: 2 });
+    search.mockRejectedValue(new Error('fora do ar'));
 
-    const provider = comResiliencia(
-      { search },
-      { esperar, agora, maxTentativas: 1, limiarCircuito: 2 },
-    );
+    await expect(provider.search('x')).rejects.toThrow('fora do ar');
+    await expect(provider.search('x')).rejects.toThrow('fora do ar');
+    await expect(provider.search('x')).rejects.toThrow(CircuitoAbertoError);
 
-    await expect(provider.search('x')).rejects.toThrow('fora do ar'); // falha 1
-    await expect(provider.search('x')).rejects.toThrow('fora do ar'); // falha 2 — abre o circuito
-    expect(search).toHaveBeenCalledTimes(2);
-
-    await expect(provider.search('x')).rejects.toThrow(CircuitoAbertoError); // circuito aberto
-    expect(search).toHaveBeenCalledTimes(2); // não chamou o provider de novo
+    expect(search).toHaveBeenCalledTimes(6);
   });
 
-  it('fecha o circuito depois do tempo de resfriamento e volta a tentar', async () => {
-    const search = vi
-      .fn<SearchProvider['search']>()
+  it('um sucesso zera o contador de falhas consecutivas', async () => {
+    const { provider, search } = montar(opcoes);
+    search
       .mockRejectedValueOnce(new Error('falha 1'))
+      .mockResolvedValueOnce(RESULTADOS)
       .mockRejectedValueOnce(new Error('falha 2'))
-      .mockResolvedValueOnce(resultadoOk);
-    const { esperar } = fakeEsperar();
-    const { agora, avancar } = fakeRelogio();
-
-    const provider = comResiliencia(
-      { search },
-      { esperar, agora, maxTentativas: 1, limiarCircuito: 2, tempoResfriamentoMs: 30_000 },
-    );
+      .mockResolvedValueOnce(RESULTADOS);
 
     await expect(provider.search('x')).rejects.toThrow('falha 1');
-    await expect(provider.search('x')).rejects.toThrow('falha 2'); // abre o circuito
+    await provider.search('x');
+    await expect(provider.search('x')).rejects.toThrow('falha 2');
 
-    avancar(29_999);
-    await expect(provider.search('x')).rejects.toThrow(CircuitoAbertoError); // ainda dentro do resfriamento
-
-    avancar(2); // passa dos 30_000ms
-    const resultado = await provider.search('x');
-    expect(resultado).toEqual(resultadoOk);
-    expect(search).toHaveBeenCalledTimes(3);
+    // Duas falhas no total, mas não consecutivas: o circuito segue fechado.
+    await expect(provider.search('x')).resolves.toEqual(RESULTADOS);
   });
 
-  it('sucesso reseta o contador de falhas consecutivas', async () => {
-    const search = vi
-      .fn<SearchProvider['search']>()
-      .mockRejectedValueOnce(new Error('falha 1'))
-      .mockResolvedValueOnce(resultadoOk)
-      .mockRejectedValueOnce(new Error('falha 2'))
-      .mockRejectedValueOnce(new Error('falha 3'));
-    const { esperar } = fakeEsperar();
-    const { agora } = fakeRelogio();
+  it('volta a chamar o provider só quando o resfriamento termina', async () => {
+    const cenario = montar(opcoes);
+    await abrirCircuito(cenario);
+    cenario.search.mockResolvedValue(RESULTADOS);
 
-    const provider = comResiliencia(
-      { search },
-      { esperar, agora, maxTentativas: 1, limiarCircuito: 2 },
-    );
+    cenario.avancar(29_999);
+    await expect(cenario.provider.search('x')).rejects.toThrow(CircuitoAbertoError);
 
-    await expect(provider.search('x')).rejects.toThrow('falha 1'); // 1 falha consecutiva
-    await expect(provider.search('x')).resolves.toEqual(resultadoOk); // reseta pra 0
-
-    // as próximas duas falhas partem do zero — só a segunda abre o circuito
-    await expect(provider.search('x')).rejects.toThrow('falha 2'); // 1 falha consecutiva
-    await expect(provider.search('x')).rejects.toThrow('falha 3'); // 2 falhas — abre o circuito
-    await expect(provider.search('x')).rejects.toThrow(CircuitoAbertoError);
+    cenario.avancar(1);
+    await expect(cenario.provider.search('x')).resolves.toEqual(RESULTADOS);
+    expect(cenario.search).toHaveBeenCalledTimes(3);
   });
 
-  it('usa defaults sensatos quando nenhuma opção é passada', async () => {
-    const search = vi.fn<SearchProvider['search']>().mockResolvedValue(resultadoOk);
-    const provider = comResiliencia({ search });
+  it('reabre na primeira falha depois do resfriamento', async () => {
+    const cenario = montar(opcoes);
+    await abrirCircuito(cenario);
 
-    await expect(provider.search('x')).resolves.toEqual(resultadoOk);
+    cenario.avancar(30_000);
+    await expect(cenario.provider.search('x')).rejects.toThrow('fora do ar');
+    await expect(cenario.provider.search('x')).rejects.toThrow(CircuitoAbertoError);
+    expect(cenario.search).toHaveBeenCalledTimes(3);
   });
 });

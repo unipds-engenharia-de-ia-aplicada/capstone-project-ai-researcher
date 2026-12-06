@@ -1,55 +1,50 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { makeGoogleCustomSearchProvider, paraResultadosGoogle } from './google-custom-search.js';
+import { makeGoogleCustomSearchProvider } from './google-custom-search.js';
 
-describe('paraResultadosGoogle', () => {
-  it('mapeia items pra SearchResult', () => {
-    const resultados = paraResultadosGoogle({
-      items: [
-        { title: 'Vale anuncia resultado', snippet: 'A Vale...', link: 'https://exemplo.com/1' },
-      ],
-    });
-
-    expect(resultados).toEqual([
-      { title: 'Vale anuncia resultado', snippet: 'A Vale...', url: 'https://exemplo.com/1' },
-    ]);
-  });
-
-  it('devolve lista vazia quando items está ausente', () => {
-    expect(paraResultadosGoogle({})).toEqual([]);
-  });
-});
+afterEach(() => vi.unstubAllGlobals());
 
 describe('makeGoogleCustomSearchProvider', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it('envia key, cx e q como query params, e mapeia a resposta', async () => {
-    const fetchFake = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ items: [{ title: 't', snippet: 's', link: 'https://x.com' }] }),
-    });
+  it('chama o Custom Search com key, cx e q na query string, e mapeia items[]', async () => {
+    const fetchFake = vi.fn().mockResolvedValue(
+      Response.json({
+        items: [{ title: 'Notícia', snippet: 'Resumo', link: 'https://ex.com/b' }],
+      }),
+    );
     vi.stubGlobal('fetch', fetchFake);
 
-    const provider = makeGoogleCustomSearchProvider('minha-chave', 'meu-cx');
-    const resultados = await provider.search('receita da Vale');
+    const resultados = await makeGoogleCustomSearchProvider('chave-y', 'cx-1').search('vale');
 
-    const urlChamada: URL = fetchFake.mock.calls[0][0];
-    expect(urlChamada.origin + urlChamada.pathname).toBe(
-      'https://www.googleapis.com/customsearch/v1',
-    );
-    expect(urlChamada.searchParams.get('key')).toBe('minha-chave');
-    expect(urlChamada.searchParams.get('cx')).toBe('meu-cx');
-    expect(urlChamada.searchParams.get('q')).toBe('receita da Vale');
-    expect(resultados).toEqual([{ title: 't', snippet: 's', url: 'https://x.com' }]);
+    const url = new URL(fetchFake.mock.calls[0][0] as URL);
+    expect(url.origin + url.pathname).toBe('https://www.googleapis.com/customsearch/v1');
+    expect(url.searchParams.get('key')).toBe('chave-y');
+    expect(url.searchParams.get('cx')).toBe('cx-1');
+    expect(url.searchParams.get('q')).toBe('vale');
+    expect(resultados).toEqual([{ title: 'Notícia', snippet: 'Resumo', url: 'https://ex.com/b' }]);
   });
 
-  it('lança erro quando a resposta não é ok', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 403 }));
+  it('devolve lista vazia quando a resposta não tem items', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})));
 
-    const provider = makeGoogleCustomSearchProvider('minha-chave', 'meu-cx');
+    expect(await makeGoogleCustomSearchProvider('k', 'c').search('x')).toEqual([]);
+  });
 
-    await expect(provider.search('x')).rejects.toThrow('403');
+  it('limita o fetch a 10 segundos', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fetchFake = vi.fn().mockResolvedValue(Response.json({}));
+    vi.stubGlobal('fetch', fetchFake);
+
+    await makeGoogleCustomSearchProvider('k', 'c').search('x');
+
+    const init = fetchFake.mock.calls[0][1] as RequestInit;
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    expect(init.signal).toBe(timeout.mock.results[0].value);
+    timeout.mockRestore();
+  });
+
+  it('lança erro quando o provedor responde com status de falha', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 429 })));
+
+    await expect(makeGoogleCustomSearchProvider('k', 'c').search('x')).rejects.toThrow('429');
   });
 });

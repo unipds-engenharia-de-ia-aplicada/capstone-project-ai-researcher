@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { criarGraphDepsPadrao } from './graph-deps.js';
+import { criarGraphDepsPadrao, obterGraphPadrao } from './graph-deps.js';
 
 describe('criarGraphDepsPadrao', () => {
   afterEach(() => {
@@ -14,5 +14,17 @@ describe('criarGraphDepsPadrao', () => {
 
     expect(documentos).toHaveLength(1);
     expect(documentos[0]).toMatchObject({ ticker: 'VALE', period: '3T25' });
+  });
+});
+
+describe('obterGraphPadrao', () => {
+  afterEach(() => {
+    delete process.env.DEMO;
+  });
+
+  it('devolve a mesma instância do grafo em chamadas repetidas', () => {
+    process.env.DEMO = 'true';
+
+    expect(obterGraphPadrao()).toBe(obterGraphPadrao());
   });
 });

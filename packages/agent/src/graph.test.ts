@@ -1,31 +1,41 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { RetrievedDoc } from './db/retrieve-similar.js';
 import { buildGraph, MAX_ITERATIONS, ResearchState } from './graph.js';
+import { comResiliencia } from './search/index.js';
 
 const htmlDaPagina = '<html><body><p>Notícia de teste sobre a empresa.</p></body></html>';
+
+const documentoDoCorpus: RetrievedDoc = {
+  id: 'vale-3t25',
+  ticker: 'VALE',
+  companyName: 'Vale S.A.',
+  setor: 'Extração Mineral',
+  period: '3T25',
+  periodEnd: '2025-09-30',
+  paragraph: 'No 3T25, a Vale S.A. reportou receita líquida de R$ 56,7 bilhões.',
+  sourceUrl: 'https://dados.cvm.gov.br/exemplo.zip',
+  fetchedAt: new Date('2026-08-08T00:00:00Z'),
+  distance: 0.1,
+};
 
 function fakeGradeLlm(result: { sufficient: boolean; missingAspects: string[] }) {
   return { withStructuredOutput: () => ({ invoke: vi.fn().mockResolvedValue(result) }) };
 }
 
-function fakeDeps(overrides: {
-  gradeLlm: ReturnType<typeof fakeGradeLlm>;
-  searchProviderFalha?: boolean;
-}) {
+function fakeDeps(overrides: { gradeLlm: ReturnType<typeof fakeGradeLlm> }) {
   return {
     embeddings: { embedQuery: vi.fn().mockResolvedValue([0.1, 0.2]) },
     buscar: vi.fn().mockResolvedValue([]),
     gradeLlm: overrides.gradeLlm,
+    answerLlm: { invoke: vi.fn().mockResolvedValue({ content: 'Resposta de teste.' }) },
     searchProvider: {
-      search: overrides.searchProviderFalha
-        ? vi.fn().mockRejectedValue(new Error('circuito aberto'))
-        : vi
-            .fn()
-            .mockResolvedValue([{ title: 'Resultado', snippet: '', url: 'https://x.example.com' }]),
+      search: vi
+        .fn()
+        .mockResolvedValue([{ title: 'Resultado', snippet: '', url: 'https://x.example.com' }]),
     },
     buscarPagina: vi.fn().mockResolvedValue(htmlDaPagina),
     inserirDocumentoWeb: vi.fn().mockResolvedValue(undefined),
-    answerLlm: { invoke: vi.fn().mockResolvedValue({ content: 'Resposta de teste.' }) },
   };
 }
 
@@ -41,7 +51,7 @@ async function coletarNos(
 }
 
 describe('buildGraph', () => {
-  it('vai direto pro fim quando o contexto já é suficiente na primeira rodada', async () => {
+  it('vai direto pro answer quando o contexto já é suficiente na primeira rodada', async () => {
     const deps = fakeDeps({ gradeLlm: fakeGradeLlm({ sufficient: true, missingAspects: [] }) });
     const app = buildGraph(deps);
 
@@ -85,21 +95,38 @@ describe('buildGraph', () => {
 
     expect(estadoFinal.iterations).toBe(MAX_ITERATIONS);
     expect(estadoFinal.sufficient).toBe(false);
-    // Guard cortou com contexto insuficiente — o nó answer ainda responde, com o aviso.
-    expect(estadoFinal.answerText).toContain('incompleto');
   });
 
-  it('degradação graciosa: SearchProvider fora do ar não derruba o grafo — chega em answer normalmente', async () => {
+  it('degradação graciosa: SearchProvider sempre falhando, e o grafo ainda responde com o corpus', async () => {
     const deps = fakeDeps({
-      gradeLlm: fakeGradeLlm({ sufficient: false, missingAspects: ['motivo qualitativo'] }),
-      searchProviderFalha: true,
+      gradeLlm: fakeGradeLlm({
+        sufficient: false,
+        missingAspects: ['motivo da queda', 'contexto do setor'],
+      }),
     });
-    const app = buildGraph(deps);
+    deps.buscar.mockResolvedValue([documentoDoCorpus]);
+    // Decorador real por cima de um provider sempre fora do ar: a primeira query recebe o erro do
+    // provider e abre o circuito, a segunda recebe CircuitoAbertoError.
+    const search = vi.fn().mockRejectedValue(new Error('Serper fora do ar'));
+    const searchProvider = comResiliencia({ search }, { maxTentativas: 1, limiarCircuito: 1 });
+    const buscaDecorada = vi.spyOn(searchProvider, 'search');
+    const app = buildGraph({ ...deps, searchProvider });
+    const pergunta = { question: 'Por que a receita da Vale caiu?' };
 
-    const estadoFinal = await app.invoke({ question: 'Por que a receita caiu?' });
+    const trace: string[] = [];
+    let respostaFinal = '';
+    for await (const chunk of await app.stream(pergunta)) {
+      trace.push(...Object.keys(chunk));
+      if ('answer' in chunk) respostaFinal = chunk.answer?.answerText ?? '';
+    }
 
-    expect(estadoFinal.answerText).toContain('Resposta de teste.');
-    expect(estadoFinal.answerText).toContain('incompleto');
+    expect(trace).toEqual(['retrieve', 'grade', 'webSearch', 'retrieve', 'grade', 'answer']);
+    expect(buscaDecorada).toHaveBeenCalledTimes(2); // uma falha não impediu a query seguinte
+    expect(search).toHaveBeenCalledTimes(1); // com o circuito aberto, o provider foi poupado
+    expect(deps.buscarPagina).not.toHaveBeenCalled();
     expect(deps.inserirDocumentoWeb).not.toHaveBeenCalled();
+    expect(respostaFinal).toContain('Resposta de teste.');
+    expect(respostaFinal).toContain('incompleto');
+    expect(respostaFinal).toContain(documentoDoCorpus.sourceUrl);
   });
 });

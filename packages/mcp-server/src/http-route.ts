@@ -2,10 +2,10 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { FastifyPluginAsync, FastifyReply } from 'fastify';
 
 import { criarServidor } from './server.js';
-import type { GraphLike } from './tools/perguntar.js';
+import type { GetGraph } from './tools/perguntar.js';
 
 export interface McpHttpRouteOptions {
-  graph?: GraphLike;
+  getGraph?: GetGraph;
 }
 
 // Registrável tanto no servidor MCP standalone (porta própria, src/http.ts) quanto como
@@ -16,9 +16,9 @@ export interface McpHttpRouteOptions {
 // cada POST cria seu próprio server+transport, sem sessão persistida em memória entre
 // chamadas — não guarda nada que precise expirar ou vazar com o tempo. GET/DELETE (só fazem
 // sentido em modo com sessão) respondem 405.
-const mcpHttpRoute: FastifyPluginAsync<McpHttpRouteOptions> = async (app, { graph } = {}) => {
+const mcpHttpRoute: FastifyPluginAsync<McpHttpRouteOptions> = async (app, { getGraph } = {}) => {
   app.post('/mcp', async (request, reply) => {
-    const server = criarServidor(graph);
+    const server = criarServidor(getGraph);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
 
     reply.raw.on('close', () => {

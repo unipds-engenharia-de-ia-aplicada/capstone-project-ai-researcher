@@ -46,10 +46,10 @@ export interface GraphDeps {
   embeddings: EmbeddingsClient;
   buscar: Buscar;
   gradeLlm: GradeLlmClient;
+  answerLlm: AnswerLlmClient;
   searchProvider: SearchProvider;
   buscarPagina: BuscarPagina;
   inserirDocumentoWeb: InserirDocumentoWeb;
-  answerLlm: AnswerLlmClient;
 }
 
 // A aresta condicional só decide a rota — quem produz sufficient/iterations é o nó grade.
@@ -68,6 +68,7 @@ export function buildGraph(deps: GraphDeps) {
     deps.buscarPagina,
     deps.inserirDocumentoWeb,
   );
+
   const answer = makeAnswerNode(deps.answerLlm);
 
   return new StateGraph(ResearchState)

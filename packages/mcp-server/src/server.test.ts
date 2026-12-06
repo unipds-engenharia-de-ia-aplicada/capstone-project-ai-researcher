@@ -3,11 +3,11 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 
 import { criarServidor } from './server.js';
-import type { GraphLike } from './tools/perguntar.js';
+import type { GetGraph, GraphLike } from './tools/perguntar.js';
 
-async function conectar(graph: GraphLike) {
+async function conectar(getGraph: GetGraph) {
   const [transporteServidor, transporteCliente] = InMemoryTransport.createLinkedPair();
-  const servidor = criarServidor(graph);
+  const servidor = criarServidor(getGraph);
   const cliente = new Client({ name: 'teste', version: '0.0.0' });
 
   await Promise.all([servidor.connect(transporteServidor), cliente.connect(transporteCliente)]);
@@ -17,21 +17,23 @@ async function conectar(graph: GraphLike) {
 
 describe('criarServidor', () => {
   it('lista a tool perguntar, com nome e schema de entrada corretos', async () => {
-    const graph: GraphLike = { invoke: vi.fn() };
-    const cliente = await conectar(graph);
+    const getGraph = vi.fn<GetGraph>();
+    const cliente = await conectar(getGraph);
 
     const { tools } = await cliente.listTools();
 
     expect(tools).toHaveLength(1);
     expect(tools[0].name).toBe('perguntar');
     expect(tools[0].inputSchema.properties).toHaveProperty('question');
+    // Subir o servidor e listar as tools não pode construir o grafo.
+    expect(getGraph).not.toHaveBeenCalled();
   });
 
   it('chama a tool perguntar de ponta a ponta pelo protocolo MCP', async () => {
     const graph: GraphLike = {
       invoke: vi.fn().mockResolvedValue({ answerText: 'A receita foi R$ 56,7 bilhões.' }),
     };
-    const cliente = await conectar(graph);
+    const cliente = await conectar(() => graph);
 
     const resultado = await cliente.callTool({
       name: 'perguntar',

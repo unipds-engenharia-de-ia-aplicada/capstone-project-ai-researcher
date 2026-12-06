@@ -121,6 +121,12 @@ describe('escolherMaiorVersao', () => {
     expect(escolherMaiorVersao([v1, v2])).toBe(v2);
   });
 
+  it('compara VERSAO como número, não como texto', () => {
+    const v9 = linha({ VERSAO: '9' });
+    const v10 = linha({ VERSAO: '10' });
+    expect(escolherMaiorVersao([v9, v10])).toBe(v10);
+  });
+
   it('devolve undefined pra lista vazia', () => {
     expect(escolherMaiorVersao([])).toBeUndefined();
   });
@@ -277,6 +283,28 @@ describe('demonstrativosDaEmpresa', () => {
 
     const resultado = demonstrativosDaEmpresa(ano, '019348');
     expect(resultado?.dre).toHaveLength(1);
+  });
+
+  it('prefere o consolidado quando os dois existem', () => {
+    const ano = anoVazio();
+    const consolidado = linha({ VL_CONTA: '100' });
+    ano.dreCon.set('004170', [consolidado]);
+    ano.dreInd.set('004170', [linha({ VL_CONTA: '999' })]);
+
+    expect(demonstrativosDaEmpresa(ano, '004170')?.dre).toEqual([consolidado]);
+  });
+
+  it('nunca mistura variantes — no consolidado, demonstração ausente fica vazia', () => {
+    const ano = anoVazio();
+    ano.dreCon.set('004170', [linha()]);
+    ano.bpaInd.set('004170', [linha()]);
+    ano.bppInd.set('004170', [linha()]);
+    ano.dfcInd.set('004170', [linha()]);
+
+    const resultado = demonstrativosDaEmpresa(ano, '004170');
+    expect(resultado?.bpa).toEqual([]);
+    expect(resultado?.bpp).toEqual([]);
+    expect(resultado?.dfc).toEqual([]);
   });
 
   it('devolve undefined quando a empresa não tem nenhum dos dois', () => {

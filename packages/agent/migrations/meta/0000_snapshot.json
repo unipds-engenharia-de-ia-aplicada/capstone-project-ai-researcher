@@ -1,5 +1,5 @@
 {
-  "id": "0663737a-7208-4b51-a5fe-b5ecbaa4dc4e",
+  "id": "c7b67cc5-eb52-45fb-9179-3a1e56521815",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -80,12 +80,6 @@
           "type": "bigint",
           "primaryKey": false,
           "notNull": true
-        },
-        "receita_mesmo_trimestre_ano_anterior": {
-          "name": "receita_mesmo_trimestre_ano_anterior",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": false
         },
         "source_url": {
           "name": "source_url",

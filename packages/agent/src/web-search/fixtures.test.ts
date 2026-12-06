@@ -27,6 +27,20 @@ describe('criarSearchProviderFixture', () => {
     expect(resultados[0].url).toContain('vale.com');
   });
 
+  it.each([
+    ['Por que a receita da Vale caiu do 4T25 para o 1T26?', 'vale.com'],
+    ['Houve algum fato relevante recente envolvendo a Petrobras?', 'petrobras.com.br'],
+    ['O que motivou o prejuízo da Klabin no 1T26?', 'klabin.com.br'],
+    ['Alguma novidade sobre PETR4?', 'petrobras.com.br'],
+    ['Alguma novidade sobre KLBN11?', 'klabin.com.br'],
+    ['Alguma novidade sobre VALE3?', 'vale.com'],
+    ['O que motivou o prejuízo da Klabin? efeito equivalente no caixa', 'klabin.com.br'],
+  ])('responde "%s" com a fixture de %s', async (pergunta, dominio) => {
+    const resultados = await criarSearchProviderFixture().search(pergunta);
+
+    expect(resultados[0].url).toContain(dominio);
+  });
+
   it('cai na fixture genérica quando nenhuma palavra-chave bate', async () => {
     const provider = criarSearchProviderFixture();
 

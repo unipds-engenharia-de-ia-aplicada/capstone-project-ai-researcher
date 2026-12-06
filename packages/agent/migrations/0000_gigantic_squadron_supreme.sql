@@ -13,7 +13,6 @@ CREATE TABLE "documentos" (
 	"ativo_total" bigint NOT NULL,
 	"patrimonio_liquido" bigint NOT NULL,
 	"caixa_operacional" bigint NOT NULL,
-	"receita_mesmo_trimestre_ano_anterior" bigint,
 	"source_url" text NOT NULL,
 	"fetched_at" timestamp with time zone NOT NULL,
 	"paragraph" text NOT NULL,

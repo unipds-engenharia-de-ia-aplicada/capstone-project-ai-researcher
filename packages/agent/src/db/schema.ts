@@ -30,14 +30,10 @@ export const documentos = pgTable(
     ativoTotal: bigint('ativo_total', { mode: 'number' }).notNull(),
     patrimonioLiquido: bigint('patrimonio_liquido', { mode: 'number' }).notNull(),
     caixaOperacional: bigint('caixa_operacional', { mode: 'number' }).notNull(),
-    // Ausente no 4º trimestre — a CVM não oferece o comparativo YoY nesse período.
-    receitaMesmoTrimestreAnoAnterior: bigint('receita_mesmo_trimestre_ano_anterior', {
-      mode: 'number',
-    }),
     sourceUrl: text('source_url').notNull(),
     fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
     paragraph: text('paragraph').notNull(),
-    // Nulo até o `pnpm seed` (D.2) rodar.
+    // Nulo até o `pnpm seed` rodar.
     embedding: vector('embedding', { dimensions: EMBEDDING_DIMENSIONS }),
   },
   (table) => [
@@ -46,8 +42,8 @@ export const documentos = pgTable(
   ],
 );
 
-// Enriquecimento via busca web (D.7) — schema separado de `documentos` porque não tem os
-// indicadores financeiros do corpus CVM, e carrega TTL: o dado envelhece, o do corpus não.
+// Enriquecimento via busca web — tabela separada de `documentos` porque não tem os
+// indicadores financeiros do corpus CVM, e carrega TTL: o dado web envelhece, o do corpus não.
 export const documentosWeb = pgTable(
   'documentos_web',
   {

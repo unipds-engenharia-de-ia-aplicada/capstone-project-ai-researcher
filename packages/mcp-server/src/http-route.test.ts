@@ -8,7 +8,7 @@ import type { GraphLike } from './tools/perguntar.js';
 
 async function subirServidor(graph: GraphLike) {
   const app = Fastify();
-  await app.register(mcpHttpRoute, { graph });
+  await app.register(mcpHttpRoute, { getGraph: () => graph });
   const enderecoBase = await app.listen({ port: 0, host: '127.0.0.1' });
   return { app, enderecoBase };
 }

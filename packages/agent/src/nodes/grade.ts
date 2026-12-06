@@ -24,16 +24,13 @@ export interface GradeLlmClient {
 }
 
 export function makeGradeNode(llm: GradeLlmClient) {
-  return async (state: GradeState) => {
+  return async (state: GradeState): Promise<GradeResult & { iterations: number }> => {
     const structured = llm.withStructuredOutput(gradeResultSchema);
     const result = await structured.invoke(
       gradePrompt({ question: state.question, documents: state.documents }),
     );
 
-    return {
-      sufficient: result.sufficient,
-      missingAspects: result.missingAspects,
-      iterations: 1,
-    };
+    // iterations: 1 é somado ao total pelo reducer do estado — o nó não conhece o contador.
+    return { ...result, iterations: 1 };
   };
 }

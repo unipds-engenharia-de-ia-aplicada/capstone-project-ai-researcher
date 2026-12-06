@@ -8,66 +8,81 @@ export class CircuitoAbertoError extends Error {
 }
 
 export interface OpcoesResiliencia {
-  /** Tentativas totais por chamada a search(), incluindo a primeira. */
+  /** Tentativas por chamada a search(), contando a primeira. */
   maxTentativas?: number;
-  /** Base do backoff exponencial entre tentativas, em ms — dobra a cada retry. */
+  /** Espera antes do primeiro retry, em ms — dobra a cada retry seguinte. */
   backoffBaseMs?: number;
-  /** Falhas consecutivas (search() esgotando as tentativas) que abrem o circuito. */
+  /** Chamadas a search() que falham em sequência até o circuito abrir. */
   limiarCircuito?: number;
-  /** Quanto tempo o circuito fica aberto, rejeitando sem chamar o provider. */
+  /** Quanto tempo o circuito fica aberto, falhando sem chamar o provider. */
   tempoResfriamentoMs?: number;
-  /** Injetáveis pra teste determinístico — nunca esperam de verdade nem leem o relógio real. */
+  /** Injetável pra teste não esperar o backoff de verdade. */
   esperar?: (ms: number) => Promise<void>;
+  /** Injetável pra teste avançar o resfriamento sem esperar. */
   agora?: () => number;
 }
 
-const esperarPadrao = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+function esperarComTimer(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-// Decora qualquer SearchProvider com retry+backoff e circuit breaker — nem Serper nem Google
-// Custom Search precisam saber disso, é a mesma lógica pros dois. Falha transitória (uma
-// chamada ruim isolada) é absorvida pelo retry e nunca propaga; falha persistente propaga o
-// último erro, e falhas consecutivas o bastante abrem o circuito pra parar de martelar um
-// serviço fora do ar.
+/**
+ * Envolve qualquer SearchProvider com retry e circuit breaker, sem que ele saiba disso.
+ *
+ * - Falha isolada: o retry absorve, quem chamou nem percebe.
+ * - Falha persistente: o último erro é propagado.
+ * - Várias chamadas falhando em sequência: o circuito abre, pra parar de insistir num serviço
+ *   fora do ar.
+ *
+ * Passado o resfriamento, a próxima chamada vai ao provider de novo. Se der certo, o contador
+ * zera; se falhar, o circuito reabre na hora, porque o contador continua no limiar.
+ */
 export function comResiliencia(
   provider: SearchProvider,
   opcoes: OpcoesResiliencia = {},
 ): SearchProvider {
-  const maxTentativas = opcoes.maxTentativas ?? 3;
-  const backoffBaseMs = opcoes.backoffBaseMs ?? 200;
-  const limiarCircuito = opcoes.limiarCircuito ?? 3;
-  const tempoResfriamentoMs = opcoes.tempoResfriamentoMs ?? 30_000;
-  const esperar = opcoes.esperar ?? esperarPadrao;
-  const agora = opcoes.agora ?? Date.now;
+  const {
+    maxTentativas = 3,
+    backoffBaseMs = 200,
+    limiarCircuito = 3,
+    tempoResfriamentoMs = 30_000,
+    esperar = esperarComTimer,
+    agora = Date.now,
+  } = opcoes;
 
+  // Estado do circuito: vive enquanto o provider decorado viver, em memória.
   let falhasConsecutivas = 0;
-  let abertoAte: number | undefined;
+  let abertoAte = 0;
+
+  async function buscarComRetry(query: string): Promise<SearchResult[]> {
+    for (let tentativa = 1; tentativa < maxTentativas; tentativa++) {
+      try {
+        return await provider.search(query);
+      } catch {
+        await esperar(backoffBaseMs * 2 ** (tentativa - 1));
+      }
+    }
+    // Última tentativa fora do laço: se falhar, o erro sobe pra quem chamou.
+    return provider.search(query);
+  }
 
   return {
     async search(query: string): Promise<SearchResult[]> {
-      if (abertoAte !== undefined && agora() < abertoAte) {
+      if (agora() < abertoAte) {
         throw new CircuitoAbertoError();
       }
 
-      let ultimoErro: unknown;
-      for (let tentativa = 1; tentativa <= maxTentativas; tentativa++) {
-        try {
-          const resultado = await provider.search(query);
-          falhasConsecutivas = 0;
-          abertoAte = undefined;
-          return resultado;
-        } catch (erro) {
-          ultimoErro = erro;
-          if (tentativa < maxTentativas) {
-            await esperar(backoffBaseMs * 2 ** (tentativa - 1));
-          }
+      try {
+        const resultados = await buscarComRetry(query);
+        falhasConsecutivas = 0;
+        return resultados;
+      } catch (erro) {
+        falhasConsecutivas += 1;
+        if (falhasConsecutivas >= limiarCircuito) {
+          abertoAte = agora() + tempoResfriamentoMs;
         }
+        throw erro;
       }
-
-      falhasConsecutivas += 1;
-      if (falhasConsecutivas >= limiarCircuito) {
-        abertoAte = agora() + tempoResfriamentoMs;
-      }
-      throw ultimoErro;
     },
   };
 }

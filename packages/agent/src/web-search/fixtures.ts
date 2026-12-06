@@ -3,7 +3,7 @@ import type { SearchProvider, SearchResult } from '../search/types.js';
 import { buscarPagina } from './extract.js';
 
 interface FixtureEntry {
-  palavraChave: string;
+  palavrasChave: string[];
   resultados: SearchResult[];
   paginas: Record<string, string>;
 }
@@ -11,7 +11,7 @@ interface FixtureEntry {
 const URL_GENERICA = 'https://example.com/demo-sem-fixture';
 
 const FIXTURE_GENERICA: FixtureEntry = {
-  palavraChave: '',
+  palavrasChave: [],
   resultados: [
     {
       title: 'Modo demo — sem fixture pra essa busca',
@@ -27,33 +27,34 @@ const FIXTURE_GENERICA: FixtureEntry = {
 };
 
 // Cada entrada cobre uma das perguntas do grupo B do evals/dataset.json (fallback de busca
-// web) — o suficiente pra gravar uma demo sem depender de Serper/Google/Vertex AI estarem no
-// ar. Casa por substring da query (case-insensitive) com o ticker/nome da empresa.
+// web) — o suficiente pra gravar uma demo sem depender de Serper/Google estarem no ar. Casa por
+// substring da query (case-insensitive) com o ticker ou o nome da empresa. A primeira entrada que
+// casar vence, e a Vale fica por último: "vale" também aparece dentro de palavras como
+// "equivale" e "prevalece", comuns nos aspectos que o nó grade acrescenta à query.
 const FIXTURES: FixtureEntry[] = [
   {
-    palavraChave: 'vale',
+    palavrasChave: ['klabin', 'klbn'],
     resultados: [
       {
-        title: 'Vale explica queda na receita do 1T26',
+        title: 'Klabin comenta prejuízo do 1T26',
         snippet:
-          'Em comunicado ao mercado, a Vale atribuiu a queda de receita entre o 4T25 e o 1T26 à sazonalidade das chuvas no Sistema Norte e a uma manutenção programada em Carajás.',
-        url: 'https://vale.com/noticias/vale-explica-queda-receita-1t26',
+          'A Klabin atribuiu o prejuízo do 1T26 a efeitos cambiais sobre a dívida em dólar e à queda no preço internacional de celulose no período.',
+        url: 'https://klabin.com.br/relacoes-investidores/comentario-1t26',
       },
     ],
     paginas: {
-      'https://vale.com/noticias/vale-explica-queda-receita-1t26': `<html><body>
+      'https://klabin.com.br/relacoes-investidores/comentario-1t26': `<html><body>
         <article>
-          <h1>Vale explica queda na receita do 1T26</h1>
-          <p>A Vale S.A. informou que a queda de receita entre o 4T25 e o 1T26 decorre
-          principalmente da sazonalidade das chuvas no Sistema Norte, que reduz temporariamente
-          o volume de embarques de minério de ferro, e de uma manutenção programada em
-          instalações de Carajás.</p>
+          <h1>Klabin comenta prejuízo do 1T26</h1>
+          <p>A Klabin S.A. informou que o prejuízo registrado no 1T26 decorre principalmente do
+          efeito cambial sobre a dívida denominada em dólar e da queda no preço internacional da
+          celulose no período.</p>
         </article>
       </body></html>`,
     },
   },
   {
-    palavraChave: 'petrobras',
+    palavrasChave: ['petrobras', 'petróleo brasileiro', 'petr'],
     resultados: [
       {
         title: 'Petrobras revisa plano de investimentos no pré-sal',
@@ -74,22 +75,23 @@ const FIXTURES: FixtureEntry[] = [
     },
   },
   {
-    palavraChave: 'klabin',
+    palavrasChave: ['vale'],
     resultados: [
       {
-        title: 'Klabin comenta prejuízo do 1T26',
+        title: 'Vale explica queda na receita do 1T26',
         snippet:
-          'A Klabin atribuiu o prejuízo do 1T26 a efeitos cambiais sobre a dívida em dólar e à queda no preço internacional de celulose no período.',
-        url: 'https://klabin.com.br/relacoes-investidores/comentario-1t26',
+          'Em comunicado ao mercado, a Vale atribuiu a queda de receita entre o 4T25 e o 1T26 à sazonalidade das chuvas no Sistema Norte e a uma manutenção programada em Carajás.',
+        url: 'https://vale.com/noticias/vale-explica-queda-receita-1t26',
       },
     ],
     paginas: {
-      'https://klabin.com.br/relacoes-investidores/comentario-1t26': `<html><body>
+      'https://vale.com/noticias/vale-explica-queda-receita-1t26': `<html><body>
         <article>
-          <h1>Klabin comenta prejuízo do 1T26</h1>
-          <p>A Klabin S.A. informou que o prejuízo registrado no 1T26 decorre principalmente do
-          efeito cambial sobre a dívida denominada em dólar e da queda no preço internacional da
-          celulose no período.</p>
+          <h1>Vale explica queda na receita do 1T26</h1>
+          <p>A Vale S.A. informou que a queda de receita entre o 4T25 e o 1T26 decorre
+          principalmente da sazonalidade das chuvas no Sistema Norte, que reduz temporariamente
+          o volume de embarques de minério de ferro, e de uma manutenção programada em
+          instalações de Carajás.</p>
         </article>
       </body></html>`,
     },
@@ -98,7 +100,10 @@ const FIXTURES: FixtureEntry[] = [
 
 function encontrarFixture(query: string): FixtureEntry {
   const queryLower = query.toLowerCase();
-  return FIXTURES.find((fixture) => queryLower.includes(fixture.palavraChave)) ?? FIXTURE_GENERICA;
+  const fixtureDaEmpresa = FIXTURES.find((fixture) =>
+    fixture.palavrasChave.some((palavra) => queryLower.includes(palavra)),
+  );
+  return fixtureDaEmpresa ?? FIXTURE_GENERICA;
 }
 
 export function criarSearchProviderFixture(): SearchProvider {

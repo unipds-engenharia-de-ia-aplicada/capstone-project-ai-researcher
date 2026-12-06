@@ -21,10 +21,9 @@ describe('makeRetrieveNode', () => {
     const embeddings = { embedQuery: vi.fn().mockResolvedValue([0.1, 0.2]) };
     const buscar = vi.fn().mockResolvedValue([documentoFake]);
 
-    const node = makeRetrieveNode(embeddings, buscar);
-    const result = await node({ question: 'Qual a receita da Ambev?' });
+    const result = await makeRetrieveNode(embeddings, buscar)({ question: 'Receita da Ambev?' });
 
-    expect(embeddings.embedQuery).toHaveBeenCalledWith('Qual a receita da Ambev?');
+    expect(embeddings.embedQuery).toHaveBeenCalledWith('Receita da Ambev?');
     expect(buscar).toHaveBeenCalledWith([0.1, 0.2], 5);
     expect(result.documents).toEqual([documentoFake]);
   });
@@ -33,8 +32,7 @@ describe('makeRetrieveNode', () => {
     const embeddings = { embedQuery: vi.fn().mockResolvedValue([0.1]) };
     const buscar = vi.fn().mockResolvedValue([]);
 
-    const node = makeRetrieveNode(embeddings, buscar);
-    await node({ question: 'x', topK: 10 });
+    await makeRetrieveNode(embeddings, buscar)({ question: 'x', topK: 10 });
 
     expect(buscar).toHaveBeenCalledWith([0.1], 10);
   });

@@ -1,18 +1,17 @@
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import {
-  buildGraph,
   buscarDocumentosSimilares,
   criarEmbeddings,
-  criarGraphDepsPadrao,
   criarLangfuseCallbacks,
   criarMetricsCallback,
   db,
   metricsRegistry,
+  obterGraphPadrao,
 } from '@hero/agent';
 import type { Buscar, EmbeddingsClient } from '@hero/agent';
 import { mcpHttpRoute } from '@hero/mcp-server';
-import type { GraphLike as McpGraphLike } from '@hero/mcp-server';
+import type { GetGraph } from '@hero/mcp-server';
 import healthRoute from './routes/health.js';
 import debugRetrieveRoute from './routes/debug-retrieve.js';
 import chatRoute from './routes/chat.js';
@@ -24,23 +23,13 @@ import { criarRateLimitOptions } from './rate-limit.js';
 import { checkDatabase as defaultCheckDatabase } from './db.js';
 import { errorHandler } from './error-handler.js';
 
-// Constrói o grafo real só no primeiro uso (POST /chat ou tool perguntar via /api/mcp), não
-// na inicialização do app — assim build() continua seguro em teste, sem exigir
-// SERPER_API_KEY/GOOGLE_CUSTOM_SEARCH_* (a própria criarSearchProvider() lança erro síncrono
-// se a variável faltar). Instância única compartilhada entre os dois pontos de entrada — evita
-// duas instâncias de SearchProvider (e dois circuit breakers independentes) pra mesma API.
-function criarObterGrafo(): () => ReturnType<typeof buildGraph> {
-  let grafoReal: ReturnType<typeof buildGraph> | undefined;
-  return () => (grafoReal ??= buildGraph(criarGraphDepsPadrao()));
-}
-
 export interface BuildOptions {
   checkDatabase?: () => Promise<boolean>;
   debugRoutes?: boolean;
   embeddings?: EmbeddingsClient;
   buscar?: Buscar;
   graph?: ChatGraphLike;
-  mcpGraph?: McpGraphLike;
+  getMcpGraph?: GetGraph;
   metrics?: MetricsRegistry;
 }
 
@@ -50,7 +39,7 @@ export function build({
   embeddings,
   buscar,
   graph,
-  mcpGraph,
+  getMcpGraph,
   metrics,
 }: BuildOptions = {}) {
   const app = Fastify({ logger: true });
@@ -68,8 +57,6 @@ export function build({
   // instância, não global (mesma limitação do budget de tokens abaixo).
   app.register(rateLimit, criarRateLimitOptions());
 
-  const obterGrafo = criarObterGrafo();
-
   app.register(
     async (api) => {
       api.register(healthRoute, { checkDatabase });
@@ -86,7 +73,7 @@ export function build({
       api.register(chatRoute, {
         graph: graph ?? {
           stream: (input) =>
-            obterGrafo().stream(input, {
+            obterGraphPadrao().stream(input, {
               callbacks: [...criarLangfuseCallbacks(), criarMetricsCallback()],
             }),
         },
@@ -95,15 +82,8 @@ export function build({
       // Gateway MCP pro Angular (e qualquer outro cliente HTTP) — mesmas tools do transporte
       // stdio (packages/mcp-server), só o transporte muda. A rota já se chama /mcp dentro do
       // plugin (ver http-route.ts), então isso vira /api/mcp — sem prefixo extra aqui.
-      // Mesmo grafo do /chat: ver comentário de criarObterGrafo.
-      api.register(mcpHttpRoute, {
-        graph: mcpGraph ?? {
-          invoke: (input) =>
-            obterGrafo().invoke(input, {
-              callbacks: [...criarLangfuseCallbacks(), criarMetricsCallback()],
-            }),
-        },
-      });
+      // Mesmo grafo do /chat: sem getGraph, o mcp-server usa o mesmo obterGraphPadrao().
+      api.register(mcpHttpRoute, { getGraph: getMcpGraph });
 
       // Rota de debug: nunca sobe em produção — DEBUG_ROUTES não é setada no Cloud Run.
       if (debugRoutes) {
